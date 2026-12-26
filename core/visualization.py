@@ -1,6 +1,7 @@
 
 import numpy as np
 import matplotlib.pyplot as plt
+from io import BytesIO
 
 
 def _get_valid_mask(
@@ -204,3 +205,184 @@ def plot_comparison(
     fig.tight_layout()
 
     return fig
+
+
+def plot_iou_comparison(comparison_df) -> plt.Figure:
+    """
+    Сравнивает IoU спектральных индексов
+    для метода Отсу и оптимизации порога.
+    """
+
+    pivot = comparison_df.pivot(
+        index="index_name",
+        columns="classification_method",
+        values="IoU"
+    )
+
+    fig, ax = plt.subplots(figsize=(11, 6))
+
+    pivot.plot(
+        kind="bar",
+        ax=ax,
+        width=0.75
+    )
+
+    ax.set_title("Сравнение IoU спектральных индексов")
+    ax.set_xlabel("Спектральный индекс")
+    ax.set_ylabel("IoU")
+
+    ax.set_ylim(0, 1)
+    ax.legend(title="Метод определения порога")
+
+    ax.grid(axis="y", alpha=0.3)
+    ax.tick_params(axis="x", rotation=0)
+
+    fig.tight_layout()
+
+    return fig
+
+
+def plot_f1_comparison(comparison_df) -> plt.Figure:
+    """
+    Сравнивает F1-score спектральных индексов
+    для метода Отсу и оптимизации порога.
+    """
+
+    pivot = comparison_df.pivot(
+        index="index_name",
+        columns="classification_method",
+        values="f1_score"
+    )
+
+    fig, ax = plt.subplots(figsize=(11, 6))
+
+    pivot.plot(
+        kind="bar",
+        ax=ax,
+        width=0.75
+    )
+
+    ax.set_title("Сравнение F1-score спектральных индексов")
+    ax.set_xlabel("Спектральный индекс")
+    ax.set_ylabel("F1-score")
+
+    ax.set_ylim(0, 1)
+    ax.legend(title="Метод определения порога")
+
+    ax.grid(axis="y", alpha=0.3)
+    ax.tick_params(axis="x", rotation=0)
+
+    fig.tight_layout()
+
+    return fig
+
+
+def plot_all_comparison_masks(
+    masks,
+    reference_mask
+) -> plt.Figure:
+    """
+    Показывает эталонную маску и результаты классификации
+    для всех индексов и методов определения порога.
+
+    Столбцы:
+    1. Эталонная маска
+    2. Метод Отсу
+    3. Оптимизация по F1
+    """
+
+    index_names = [
+        "NDWI",
+        "MNDWI",
+        "NDVI",
+        "NDMI",
+        "WRI",
+        "AWEI"
+    ]
+
+    methods = [
+        "Отсу",
+        "Оптимизация по F1"
+    ]
+
+    fig, axes = plt.subplots(
+        nrows=len(index_names),
+        ncols=3,
+        figsize=(18, 24)
+    )
+
+    cmap = plt.cm.gray.copy()
+    cmap.set_bad(color="lightgray")
+
+    for row, index_name in enumerate(index_names):
+
+        # Эталонная маска
+        axes[row, 0].imshow(
+            reference_mask,
+            cmap="gray",
+            vmin=0,
+            vmax=1
+        )
+
+        axes[row, 0].set_title(
+            f"{index_name}: эталонная маска"
+        )
+
+        # Маски двух методов классификации
+        for col, method in enumerate(methods, start=1):
+
+            predicted_mask, valid_pixels = masks[
+                (index_name, method)
+            ]
+
+            display_mask = np.where(
+                valid_pixels,
+                predicted_mask.astype(float),
+                np.nan
+            )
+
+            axes[row, col].imshow(
+                display_mask,
+                cmap=cmap,
+                vmin=0,
+                vmax=1
+            )
+
+            axes[row, col].set_title(
+                f"{index_name}: {method}"
+            )
+
+        for ax in axes[row]:
+            ax.axis("off")
+
+    fig.suptitle(
+        "Сравнение масок выделения водных объектов",
+        fontsize=18
+    )
+
+    fig.tight_layout(
+        rect=[0, 0, 1, 0.98]
+    )
+
+    return fig
+
+
+def save_figure_to_png(fig, dpi=300):
+    """
+    Сохраняет Matplotlib Figure в PNG
+    и возвращает данные изображения.
+    """
+
+    buffer = BytesIO()
+
+    fig.savefig(
+        buffer,
+        format="png",
+        dpi=dpi,
+        bbox_inches="tight",
+        facecolor="white"
+    )
+
+    buffer.seek(0)
+
+    return buffer.getvalue()

@@ -8,7 +8,20 @@ from rasterio.warp import reproject, Resampling
 
 from core.data_loader import REQUIRED_BANDS, load_bands
 from core.indices import calculate_all_indices
-from core.visualization import plot_rgb, plot_index, plot_mask
+from core.visualization import (
+    plot_rgb,
+    plot_index,
+    plot_mask,
+    plot_f1_comparison,
+    plot_iou_comparison,
+    plot_all_comparison_masks,
+    save_figure_to_png
+)
+
+from core.experiment import (
+    run_comparative_experiment,
+    create_comparison_masks
+)
 
 from core.thresholds import (
     apply_manual_threshold,
@@ -54,6 +67,18 @@ if "classification_valid_mask" not in st.session_state:
 
 if "optimization_results" not in st.session_state:
     st.session_state.optimization_results = None
+
+if "comparison_results" not in st.session_state:
+    st.session_state.comparison_results = None
+
+if "comparison_masks" not in st.session_state:
+    st.session_state.comparison_masks = None
+
+if "comparison_reference_mask" not in st.session_state:
+    st.session_state.comparison_reference_mask = None
+
+if "comparison_details" not in st.session_state:
+    st.session_state.comparison_details = None
 
 
 # ============================================================
@@ -129,6 +154,10 @@ if uploaded_count == len(REQUIRED_BANDS):
                 st.session_state.classification_metrics = None
                 st.session_state.classification_valid_mask = None
                 st.session_state.optimization_results = None
+                st.session_state.comparison_results = None
+                st.session_state.comparison_details = None
+                st.session_state.comparison_masks = None
+                st.session_state.comparison_reference_mask = None
 
             st.success("Все каналы успешно загружены!")
 
@@ -857,3 +886,285 @@ if st.session_state.bands is not None:
                 use_container_width=True,
                 hide_index=True
             )
+
+    # ========================================================
+    # 8. СРАВНИТЕЛЬНЫЙ ЭКСПЕРИМЕНТ
+    # ========================================================
+
+    if st.session_state.indices is not None:
+
+        st.divider()
+
+        st.header("6. Сравнительный эксперимент")
+
+        st.write(
+            "Сравнение шести спектральных индексов "
+            "по двум методам определения порога: "
+            "методу Отсу и оптимизации по F1-score."
+        )
+
+        st.info(
+            "Для проведения эксперимента загрузите эталонную "
+            "бинарную маску водных объектов. Все индексы будут "
+            "оцениваться на общей области валидных пикселей."
+        )
+
+        comparison_reference_file = st.file_uploader(
+            "Эталонная маска для сравнительного эксперимента",
+            type=["tif", "tiff"],
+            key="comparison_reference_upload"
+        )
+
+        if st.button(
+            "Запустить сравнительный эксперимент",
+            type="primary",
+            key="run_comparative_experiment"
+        ):
+
+            try:
+
+                if comparison_reference_file is None:
+
+                    raise ValueError(
+                        "Сначала загрузите эталонную маску."
+                    )
+
+                with st.spinner(
+                    "Выполняется сравнение спектральных индексов..."
+                ):
+
+                    # ----------------------------------------
+                    # ЧТЕНИЕ ЭТАЛОННОЙ МАСКИ
+                    # ----------------------------------------
+
+                    with MemoryFile(
+                        comparison_reference_file.getvalue()
+                    ) as memory_file:
+
+                        with memory_file.open() as source:
+
+                            reference_mask = source.read(
+                                1,
+                                masked=False
+                            )
+
+                            reference_metadata = {
+                                "transform": source.transform,
+                                "crs": source.crs,
+                                "height": source.height,
+                                "width": source.width
+                            }
+
+                    if reference_metadata["crs"] is None:
+
+                        raise ValueError(
+                            "У эталонной маски отсутствует CRS."
+                        )
+
+                    if not np.all(
+                        np.isin(
+                            np.unique(reference_mask),
+                            [0, 1]
+                        )
+                    ):
+
+                        raise ValueError(
+                            "Эталонная маска должна содержать "
+                            "только значения 0 и 1."
+                        )
+
+                    # ----------------------------------------
+                    # ЗАПУСК ЭКСПЕРИМЕНТА
+                    # ----------------------------------------
+
+                    comparison_df, detailed_results = (
+                        run_comparative_experiment(
+
+                            indices=st.session_state.indices,
+
+                            reference_mask=reference_mask,
+
+                            source_metadata=st.session_state.metadata,
+
+                            reference_metadata=reference_metadata
+                        )
+                    )
+
+                    # Сохраняем результаты
+                    st.session_state.comparison_results = (
+                        comparison_df
+                    )
+
+                    st.session_state.comparison_details = (
+                        detailed_results
+                    )
+
+                    # ----------------------------------------
+                    # СОЗДАНИЕ МАСОК КЛАССИФИКАЦИИ
+                    # ----------------------------------------
+
+                    comparison_masks = create_comparison_masks(
+                        indices=st.session_state.indices,
+
+                        comparison_df=comparison_df,
+
+                        reference_mask=reference_mask,
+
+                        source_metadata=st.session_state.metadata,
+
+                        reference_metadata=reference_metadata
+                    )
+
+                    st.session_state.comparison_masks = comparison_masks
+
+                    st.session_state.comparison_reference_mask = reference_mask.copy()
+
+                st.success(
+                    "Сравнительный эксперимент успешно завершён!"
+                )
+
+            except Exception as error:
+
+                st.error(
+                    f"Ошибка сравнительного эксперимента: {error}"
+                )
+
+        # ====================================================
+        # ОТОБРАЖЕНИЕ РЕЗУЛЬТАТОВ
+        # ====================================================
+
+        if st.session_state.comparison_results is not None:
+
+            comparison_df = st.session_state.comparison_results
+
+            st.subheader("Итоговая таблица результатов")
+
+            st.dataframe(
+                comparison_df,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            # -----------------------------------------------
+            # ГРАФИК F1-SCORE
+            # -----------------------------------------------
+
+            st.subheader("Сравнение F1-score")
+
+            f1_figure = plot_f1_comparison(
+                comparison_df
+            )
+
+            st.pyplot(f1_figure)
+
+            f1_png = save_figure_to_png(
+                f1_figure,
+                dpi=300
+            )
+
+            st.download_button(
+                label="Скачать график F1-score (PNG)",
+                data=f1_png,
+                file_name="f1_score_comparison.png",
+                mime="image/png",
+                key="download_f1_chart"
+            )
+
+            plt.close(f1_figure)
+
+            # -----------------------------------------------
+            # ГРАФИК IoU
+            # -----------------------------------------------
+
+            st.subheader("Сравнение IoU")
+
+            iou_figure = plot_iou_comparison(
+                comparison_df
+            )
+
+            st.pyplot(iou_figure)
+
+            iou_png = save_figure_to_png(
+                iou_figure,
+                dpi=300
+            )
+
+            st.download_button(
+                label="Скачать график IoU (PNG)",
+                data=iou_png,
+                file_name="iou_comparison.png",
+                mime="image/png",
+                key="download_iou_chart"
+            )
+
+            plt.close(iou_figure)
+
+            # -----------------------------------------------
+            # ЛУЧШИЕ РЕЗУЛЬТАТЫ
+            # -----------------------------------------------
+
+            st.subheader("Лучшие результаты по F1-score")
+
+            best_results = (
+                comparison_df
+                .sort_values(
+                    "f1_score",
+                    ascending=False
+                )
+                .drop_duplicates("index_name")
+                .reset_index(drop=True)
+            )
+
+            st.dataframe(
+                best_results[
+                    [
+                        "index_name",
+                        "classification_method",
+                        "threshold",
+                        "f1_score",
+                        "IoU"
+                    ]
+                ],
+                use_container_width=True,
+                hide_index=True
+            )
+
+            # -----------------------------------------------
+            # ВИЗУАЛЬНОЕ СРАВНЕНИЕ МАСОК
+            # -----------------------------------------------
+
+            st.divider()
+
+            st.subheader("Визуальное сравнение масок")
+
+            if (
+                st.session_state.comparison_masks is not None
+                and st.session_state.comparison_reference_mask is not None
+            ):
+
+                mask_comparison_figure = plot_all_comparison_masks(
+                    masks=st.session_state.comparison_masks,
+
+                    reference_mask=st.session_state.comparison_reference_mask
+                )
+
+                st.pyplot(
+                    mask_comparison_figure,
+                    use_container_width=True
+                )
+
+                # Подготовка PNG
+                png_data = save_figure_to_png(
+                    mask_comparison_figure,
+                    dpi=300
+                )
+
+                st.download_button(
+                    label="Скачать изображение PNG",
+                    data=png_data,
+                    file_name="water_masks_comparison.png",
+                    mime="image/png",
+                    key="download_comparison_masks"
+                )
+
+                plt.close(mask_comparison_figure)
